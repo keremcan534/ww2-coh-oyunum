@@ -42,10 +42,11 @@ export function generateSeededTerrain(seed: number): SeededTerrain {
   const houses: SeededTerrain['houses'] = [];
   const trees: { x: number; y: number }[] = [];
 
-  // Two village clusters — one mid-left, one mid-right — leave a clear center lane
+  // Three village clusters across the wider battlefield
   const villageCenters = [
-    { vx: 520 + rand() * 280, vy: 320 + rand() * (ARENA_HEIGHT - 640) },
-    { vx: ARENA_WIDTH - 520 - rand() * 280, vy: 320 + rand() * (ARENA_HEIGHT - 640) },
+    { vx: 680 + rand() * 320, vy: 280 + rand() * (ARENA_HEIGHT - 560) },
+    { vx: ARENA_WIDTH * 0.48 + (rand() - 0.5) * 420, vy: 320 + rand() * (ARENA_HEIGHT - 640) },
+    { vx: ARENA_WIDTH - 680 - rand() * 320, vy: 280 + rand() * (ARENA_HEIGHT - 560) },
   ];
 
   for (const village of villageCenters) {

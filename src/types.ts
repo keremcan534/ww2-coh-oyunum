@@ -1,28 +1,38 @@
 export type Team = 'player' | 'enemy';
 export type UnitClass =
-  | 'swordsman'
-  | 'archer'
-  | 'cavalry'
+  | 'rifleman'
+  | 'mg_gunner'
+  | 'assault_trooper'
+  | 'at_infantry'
   | 'engineer'
+  | 'medic'
   | 'bunker'
+  | 'field_gun'
+  | 'medical_tent'
+  | 'enemy_mortar'
+  | 'enemy_artillery'
   | 'barbed_wire'
   | 'tank_trap'
   | 'mine_2x2'
   | 'mine_single'
   | 'sandbag'
   | 'trench'
-  | 'foxhole';
+  | 'foxhole'
+  | 'light_tank'
+  | 'mg_assistant'
+  | 'deployed_mg';
 
 export type ShopCategory = 'units' | 'buildings' | 'defensive';
 
-export type SquadType = 'rifle' | 'mg' | 'assault' | 'engineer';
+export type SquadType = 'rifle' | 'mg' | 'assault' | 'at' | 'tank' | 'engineer' | 'medic';
 
 export type SquadState =
-  | 'advancing'   // moving to assigned defense slot
-  | 'defending'   // in position: cover + fire
-  | 'suppressed'  // pinned by heavy sudden damage; cannot retreat or fire
-  | 'retreating'  // falling back to rally point, 50% damage reduction
-  | 'resting';    // recovering at rally before re-advancing
+  | 'advancing'
+  | 'defending'
+  | 'suppressed'
+  | 'retreating'
+  | 'routing'
+  | 'resting';
 
 export interface Squad {
   id: string;
@@ -34,11 +44,15 @@ export interface Squad {
   slotY: number;
   rallyX: number;
   rallyY: number;
-  /** damage absorbed recently — big spikes trigger suppression (wipe risk) */
   recentDamage: number;
   suppressTimer: number;
   buildTimer: number;
   builtCount: number;
+  reinforceTimer: number;
+  /** MG squad: current gunner unit id */
+  mgGunnerId?: string;
+  /** MG squad: id of deployed_mg on ground when crew wiped / gunner killed */
+  droppedMgId?: string;
 }
 
 export interface Projectile {
@@ -87,10 +101,21 @@ export interface Unit {
   shootTarget?: { x: number; y: number };
   lastShotTime?: number;
   burstCount?: number;
-  /** 0–1 damage multiplier reduction while retreating */
+  grenadeCooldown?: number;
+  shellCooldown?: number;
   damageReduction?: number;
   enemyRegrouping?: boolean;
   enemyRegroupTimer?: number;
+  /** Tank hull facing (radians) */
+  hullAngle?: number;
+  /** Tread animation phase */
+  treadPhase?: number;
+  /** MG crew: gunner or assistant */
+  mgCrewRole?: 'gunner' | 'assistant';
+  /** Seconds remaining before MG can fire (setup / takeover) */
+  mgSetupTimer?: number;
+  /** Assistant moving to man a dropped MG */
+  manningDroppedMgId?: string;
 }
 
 export interface SeededTerrain {

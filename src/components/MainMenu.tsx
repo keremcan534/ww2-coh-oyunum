@@ -545,14 +545,14 @@ export function MainMenu({
                     <div className="flex justify-between items-start bg-slate-950/40 p-2.5 rounded-lg border border-white/5 gap-2">
                       <div>
                         <span className="font-bold text-white block">🛡️ IMMORTAL DIVISION</span>
-                        <span className="text-zinc-500 text-[8px] leading-normal block mt-0.5">Deploy an army configuration and win without losing any swordsman divisions.</span>
+                        <span className="text-zinc-500 text-[8px] leading-normal block mt-0.5">Deploy an army configuration and win without losing any rifle squads.</span>
                       </div>
                       <span className="text-purple-400 shrink-0 font-bold">LOCKED</span>
                     </div>
                     <div className="flex justify-between items-start bg-slate-950/40 p-2.5 rounded-lg border border-white/5 gap-2">
                       <div>
                         <span className="font-bold text-white block">🏹 LONG SHOT WIN</span>
-                        <span className="text-zinc-500 text-[8px] leading-normal block mt-0.5">Defeat an elite wall formation using archers stationed securely behind the river bank.</span>
+                        <span className="text-zinc-500 text-[8px] leading-normal block mt-0.5">Defeat an assault wave using MG teams dug in securely behind the river bank.</span>
                       </div>
                       <span className="text-zinc-500 shrink-0">0 / 1</span>
                     </div>
@@ -574,17 +574,17 @@ export function MainMenu({
                   <div className="p-3 bg-cyan-950/10 border border-cyan-500/20 rounded-xl text-[9.5px] text-zinc-300 leading-normal">
                     💡 <span className="font-extrabold text-cyan-300 font-mono">BATTLE LOOP:</span> 
                     <p className="mt-1">
-                      Infantry <strong className="text-blue-400">Swordsmen</strong> absorb Archer fire. 
-                      Ranged <strong className="text-cyan-400">Archers</strong> pierce heavy vanguards. 
-                      Rapid <strong className="text-pink-400">Cavalry</strong> charge down Archers instantly.
+                      <strong className="text-blue-400">Riflemen</strong> hold the line and absorb fire. 
+                      <strong className="text-cyan-400"> MG teams</strong> shred advancing waves in bursts. 
+                      <strong className="text-pink-400"> Assault troopers</strong> rush and clear MG nests up close.
                     </p>
                   </div>
 
                   <div className="grid grid-cols-3 gap-2">
                     {[
-                      { name: 'SWORDSMAN', class: 'swordsman', clr: 'bg-blue-500', stats: BASE_STATS.swordsman },
-                      { name: 'CAVALRY', class: 'cavalry', clr: 'bg-pink-500', stats: BASE_STATS.cavalry },
-                      { name: 'ARCHER', class: 'archer', clr: 'bg-cyan-400', stats: BASE_STATS.archer }
+                      { name: 'RIFLEMAN', class: 'rifleman', clr: 'bg-blue-500', stats: BASE_STATS.rifleman },
+                      { name: 'ASSAULT', class: 'assault_trooper', clr: 'bg-pink-500', stats: BASE_STATS.assault_trooper },
+                      { name: 'MG GUNNER', class: 'mg_gunner', clr: 'bg-cyan-400', stats: BASE_STATS.mg_gunner }
                     ].map((unit) => (
                       <div key={unit.class} className="p-2.5 bg-white/[0.02] border border-white/5 rounded-lg space-y-1.5">
                         <div className="flex items-center gap-1.5">

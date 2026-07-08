@@ -3,7 +3,7 @@ import { UNIT_COSTS, SQUAD_DEFS } from '../constants';
 import { ShopCard } from './ShopCard';
 
 export const SHOP_CATALOG: Record<Exclude<ShopCategory, 'units'>, UnitClass[]> = {
-  buildings: ['bunker'],
+  buildings: ['bunker', 'field_gun'],
   defensive: ['sandbag', 'trench', 'foxhole', 'barbed_wire', 'tank_trap', 'mine_single', 'mine_2x2'],
 };
 
@@ -13,7 +13,7 @@ const CATEGORY_LABELS: Record<ShopCategory, string> = {
   defensive: 'Defensive',
 };
 
-const SQUAD_ORDER: SquadType[] = ['rifle', 'mg', 'assault', 'engineer'];
+const SQUAD_ORDER: SquadType[] = ['rifle', 'mg', 'assault', 'at', 'tank', 'engineer', 'medic'];
 
 interface ShopPanelProps {
   openCategory: ShopCategory | null;
@@ -79,15 +79,15 @@ export function ShopPanel({ openCategory, selectedShop, gold, queue, onCategoryC
                 key={type}
                 type="button"
                 onClick={() => affordable && onQueueSquad(type)}
-                className={`flex flex-col items-start gap-0.5 rounded-lg px-2.5 py-1.5 border text-left transition-all ${
+                className={`flex flex-col items-start gap-0.5 rounded-lg px-3 py-2 sm:px-2.5 sm:py-1.5 border text-left transition-all min-h-[52px] ${
                   affordable
-                    ? 'bg-[#15241b] border-emerald-900/60 hover:border-emerald-500/60 hover:bg-emerald-950/40 cursor-pointer'
+                    ? 'bg-[#15241b] border-emerald-900/60 hover:border-emerald-500/60 hover:bg-emerald-950/40 cursor-pointer active:scale-95'
                     : 'bg-slate-950/40 border-white/5 opacity-40 cursor-not-allowed'
                 }`}
               >
-                <span className="text-[9px] font-black text-zinc-200 uppercase tracking-wide whitespace-nowrap">{def.label}</span>
-                <span className="text-[8px] font-mono text-zinc-500 whitespace-nowrap">{def.desc}</span>
-                <span className="text-[8px] font-mono whitespace-nowrap">
+                <span className="text-[10px] sm:text-[9px] font-black text-zinc-200 uppercase tracking-wide whitespace-nowrap">{def.label}</span>
+                <span className="text-[8px] font-mono text-zinc-500 whitespace-nowrap hidden sm:block">{def.desc}</span>
+                <span className="text-[9px] sm:text-[8px] font-mono whitespace-nowrap">
                   <span className="text-amber-400 font-black">{def.cost}G</span>
                   <span className="text-zinc-500"> · {def.buildTime}s</span>
                 </span>
@@ -113,7 +113,7 @@ export function ShopPanel({ openCategory, selectedShop, gold, queue, onCategoryC
 
       {!openCategory && (
         <div className="text-center text-[9px] font-mono text-zinc-500 uppercase tracking-widest py-1">
-          Camera pan mode · scroll to zoom · squads are AI-controlled
+          Hold & drag to pan · pinch/scroll to zoom · tap to select squad
         </div>
       )}
     </div>
