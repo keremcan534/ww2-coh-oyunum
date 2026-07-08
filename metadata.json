@@ -1,0 +1,6 @@
+{
+  "name": "Eyes of Heroes",
+  "description": "A deep tactical 2D Top-Down strategy auto-battler where you place units, configure budgets, and deploy armies.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
