@@ -101,5 +101,21 @@ export function generateSeededTerrain(seed: number): SeededTerrain {
     trees.push({ x: tx, y: ty });
   }
 
-  return { seed, hills, houses, trees };
+  // Scattered snow-capped rocks — the open ground between clusters read as
+  // empty otherwise, especially once trees thin out for the approach lane.
+  const rocks: { x: number; y: number; size: number }[] = [];
+  const rockCount = 34 + Math.floor(rand() * 22);
+  for (let i = 0; i < rockCount; i++) {
+    const rx = 60 + rand() * (ARENA_WIDTH - 120);
+    const ry = 40 + rand() * (ARENA_HEIGHT - 80);
+    if (isInsideHouse(rx, ry, houses, 20)) continue;
+    let tooCloseToTree = false;
+    for (const t of trees) {
+      if (Math.hypot(rx - t.x, ry - t.y) < 16) { tooCloseToTree = true; break; }
+    }
+    if (tooCloseToTree) continue;
+    rocks.push({ x: rx, y: ry, size: 10 + rand() * 12 });
+  }
+
+  return { seed, hills, houses, trees, rocks };
 }

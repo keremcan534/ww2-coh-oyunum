@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 150" width="300" height="150">
+  <!-- Alt ve Üst Paletler (Tracks) -->
+  <rect x="20" y="15" width="220" height="25" rx="4" fill="#4a4944" />
+  <rect x="20" y="110" width="220" height="25" rx="4" fill="#4a4944" />
+  
+  <!-- Gövde Ana Zırhı (Hull) - Çöl Grisi -->
+  <path d="M 30 25 L 230 25 L 245 40 L 245 110 L 230 125 L 30 125 Z" fill="#b0ad9f" stroke="#8a877a" stroke-width="2"/>
+  
+  <!-- Arka Motor Izgaraları -->
+  <rect x="40" y="45" width="40" height="60" fill="#383733" />
+  <line x1="40" y1="55" x2="80" y2="55" stroke="#b0ad9f" stroke-width="2"/>
+  <line x1="40" y1="65" x2="80" y2="65" stroke="#b0ad9f" stroke-width="2"/>
+  <line x1="40" y1="75" x2="80" y2="75" stroke="#b0ad9f" stroke-width="2"/>
+  <line x1="40" y1="85" x2="80" y2="85" stroke="#b0ad9f" stroke-width="2"/>
+  
+  <!-- Sol Üst ve Alt Yakıt Varilleri -->
+  <rect x="25" y="10" width="55" height="14" rx="5" fill="#918f84" stroke="#5c5a52" stroke-width="1"/>
+  <rect x="85" y="10" width="55" height="14" rx="5" fill="#918f84" stroke="#5c5a52" stroke-width="1"/>
+  <rect x="25" y="126" width="55" height="14" rx="5" fill="#918f84" stroke="#5c5a52" stroke-width="1"/>
+  <rect x="85" y="126" width="55" height="14" rx="5" fill="#918f84" stroke="#5c5a52" stroke-width="1"/>
+  
+  <!-- Taret Dönüş Merkezi (Pivot Point) -->
+  <circle cx="130" cy="75" r="42" fill="#8f8c7e" stroke="#757367" stroke-width="2"/>
+</svg>

@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { playSfx, startAmbience, startMusic, stopAmbience, stopMusic } from './audio';
 import { MainMenu } from './components/MainMenu';
 import { TerrainLayer } from './components/TerrainLayer';
+import { SnowLayer } from './components/SnowLayer';
+import { PerkModal } from './components/PerkModal';
+import { TopHud } from './components/TopHud';
 import { ArtilleryLayer } from './components/ArtilleryLayer';
+import { AirLayer } from './components/AirLayer';
 import { UnitShape } from './components/UnitShape';
 import { ShopPanel } from './components/ShopPanel';
+import { UnitPanel } from './components/UnitPanel';
 import { ProjectileLayer } from './components/ProjectileLayer';
 import { generateSeededTerrain } from './terrain';
 import {
@@ -11,33 +17,51 @@ import {
   countActiveEnemiesInSector,
   countPlayerCombatInSector,
   findTent,
+  pickArtilleryTarget,
   processMgCasualties,
   triggerSectorFallback,
   updateBattle,
 } from './engine';
 import {
+  applyVeterancy,
+  createRunModifiers,
+  PHI,
+  pickTwoPerks,
+  VET_STEP,
+  type Perk,
+} from './perks';
+import {
+  createWaveManagerState,
+  tickWaves,
+  fieldLimitFor,
+  ENEMY_MANPOWER,
+  type WaveManagerState,
+} from './wave/WaveManager';
+import {
+  createAirSupportState,
+  tickAirSupport,
+  type AirSupportState,
+} from './air/AirSupport';
+import { defenseLineRally, rearRallyPoint, squadLaneJitter } from './ai/movement';
+import {
   ARENA_HEIGHT,
   ARENA_WIDTH,
   BASE_STATS,
   BATTLE_DEPLOY_BOOST_SEC,
-  ENEMY_GROUP_INTERVAL,
   ENEMY_HQ_WIDTH,
-  ENEMY_MANPOWER,
   ENEMY_SPAWN_MAX_X,
   FIELD_LIMIT_BASE,
-  FIELD_LIMIT_PER_SECTOR,
   KILL_BOUNTY,
   PASSIVE_INCOME,
+  PASSIVE_INCOME_LATE_BONUS,
   SECTOR_COUNT,
   SECTOR_WIDTH,
   SQUAD_DEFS,
   STARTING_GOLD,
   STRUCTURE_CLASSES,
+  TANK_CLASSES,
   defenseLineX,
-  generateEnemyGroup,
-  groupCost,
   playerSafeZoneMinX,
-  scanPlayerArmy,
   sectorCenterX,
   sectorLeftEdge,
   sectorRightEdge,
@@ -45,17 +69,38 @@ import {
   UNIT_COSTS,
 } from './constants';
 import type {
+  Phase,
   ProductionItem,
   Projectile,
   SeededTerrain,
   ShopCategory,
   Squad,
+  SquadState,
   SquadType,
   Unit,
   UnitClass,
 } from './types';
+import type { SfxCategory } from './audio';
 
-type Phase = 'menu' | 'prepare' | 'battle' | 'ended';
+const DEPLOY_SFX: Partial<Record<SquadType, SfxCategory>> = {
+  rifle: 'rifle_deployed',
+  mg: 'mg_deployed',
+  assault: 'assault_deployed',
+  at: 'at_deployed',
+  tank: 'armor_deployed',
+  medium_tank: 'medium_tank_deployed',
+  heavy_tank: 'heavy_armor_deployed',
+};
+
+/** Squad types the autonomous green ally can "buy" with its mirrored gold income.
+ * Infantry only — they spawn as green player_ally squads and behave exactly like
+ * our own squads (hold the line, retreat when hurt, rejoin), so MG-crew and tank
+ * variants (which need special handling / render blue) are excluded. */
+const ALLY_COMBAT_SQUAD_TYPES: SquadType[] = ['rifle', 'assault', 'at'];
+
+/** Salvage gold per surviving member when a squad falls back — scaled up per
+ * captured sector in the retreat-detection loop below. */
+const RETREAT_GOLD_PER_MEMBER = 6;
 
 interface ArtilleryStrike {
   id: string;
@@ -90,7 +135,7 @@ function createUnit(unitClass: UnitClass, team: Unit['team'], x: number, y: numb
     hp: stats.hp, maxHp: stats.maxHp, attack: stats.attack, armor: stats.armor,
     speed: stats.speed, range: stats.range, maxCooldown: stats.maxCooldown, attackCooldown: 0,
   };
-  if (unitClass === 'light_tank') {
+  if (TANK_CLASSES.has(unitClass)) {
     u.hullAngle = team === 'player' ? Math.PI : 0;
     u.treadPhase = 0;
   }
@@ -109,6 +154,7 @@ export default function App() {
   const [openCategory, setOpenCategory] = useState<ShopCategory | null>(null);
   const [selectedShop, setSelectedShop] = useState<UnitClass | null>(null);
   const [selectedUnitIds, setSelectedUnitIds] = useState<Set<string>>(new Set());
+  const [pendingPerks, setPendingPerks] = useState<Perk[] | null>(null);
   const [units, setUnits] = useState<Unit[]>([]);
   const [projectiles, setProjectiles] = useState<Projectile[]>([]);
   const [queue, setQueue] = useState<ProductionItem[]>([]);
@@ -117,6 +163,8 @@ export default function App() {
   const [craters, setCraters] = useState<Decal[]>([]);
   const [corpses, setCorpses] = useState<Corpse[]>([]);
   const [strikes, setStrikes] = useState<ArtilleryStrike[]>([]);
+  const [airRuns, setAirRuns] = useState<AirSupportState['runs']>([]);
+  const [prepareLeft, setPrepareLeft] = useState(0);
   const [result, setResult] = useState<'win' | 'lose' | null>(null);
   const [playerFrontSector, setPlayerFrontSector] = useState(1);
   const [tick, setTick] = useState(0);
@@ -131,9 +179,11 @@ export default function App() {
   const queueRef = useRef<ProductionItem[]>([]);
   const goldRef = useRef(STARTING_GOLD);
   const goldFractionRef = useRef(0);
-  const enemyPoolRef = useRef(ENEMY_MANPOWER);
-  const groupTimerRef = useRef(0);
-  const groupCounterRef = useRef(0);
+  const waveRef = useRef<WaveManagerState>(createWaveManagerState());
+  const airRef = useRef<AirSupportState>(createAirSupportState());
+  // Green ally (fights for us) — mirrors our own gold economy
+  const allyGoldRef = useRef(STARTING_GOLD);
+  const allySpendTimerRef = useRef(0);
   const fallbackGraceRef = useRef(0);
   const tentRebuildRef = useRef(25);
   const corpsesRef = useRef<Corpse[]>([]);
@@ -146,10 +196,21 @@ export default function App() {
   const artyCooldownRef = useRef(10);
   const deployBoostRef = useRef(0);
   const sectorEmptyTimerRef = useRef(0);
+  const winClearTimerRef = useRef(0);
   const idCounter = useRef(0);
   const viewportRef = useRef<HTMLDivElement>(null);
-
+  const openFirePlayedRef = useRef(false);
+  const riflemanLastShotRef = useRef<Map<string, number>>(new Map());
+  const squadStateRef = useRef<Map<string, SquadState>>(new Map());
+  // Roguelite perks (chosen on each sector fall)
+  const modsRef = useRef(createRunModifiers());
+  const perkPendingRef = useRef(false);
   const selectedUnitIdsRef = useRef<Set<string>>(new Set());
+  const syncAccumRef = useRef(0);
+
+  const MAX_CORPSES = 60;
+  const MAX_CRATERS = 80;
+  const SYNC_INTERVAL_SEC = 0.05;
 
   const pointerRef = useRef({
     mode: 'idle' as 'idle' | 'pan' | 'hold' | 'place' | 'pinch',
@@ -188,12 +249,13 @@ export default function App() {
     setQueue(queueRef.current.map(q => ({ ...q })));
     setGold(Math.floor(goldRef.current));
     const field = unitsRef.current.filter(u => u.team === 'enemy' && u.hp > 0).length;
-    const captured = playerFrontSectorRef.current - 1;
     setEnemyInfo({
-      pool: Math.max(0, Math.round(enemyPoolRef.current)),
+      pool: Math.max(0, Math.round(waveRef.current.enemyPool + waveRef.current.allyPool)),
       field,
-      limit: FIELD_LIMIT_BASE + captured * FIELD_LIMIT_PER_SECTOR,
+      limit: fieldLimitFor(playerFrontSectorRef.current),
     });
+    setPrepareLeft(Math.ceil(waveRef.current.prepareTimer));
+    setAirRuns([...airRef.current.runs]);
     setTick(t => t + 1);
   }, []);
 
@@ -228,11 +290,14 @@ export default function App() {
     playerFrontSectorRef.current = 1;
     sectorEmptyTimerRef.current = 0;
     fallbackGraceRef.current = 0;
-    enemyPoolRef.current = ENEMY_MANPOWER;
-    groupTimerRef.current = 0;
-    groupCounterRef.current = 0;
+    waveRef.current = createWaveManagerState();
+    airRef.current = createAirSupportState();
+    allyGoldRef.current = budget;
+    allySpendTimerRef.current = 0;
     tentRebuildRef.current = 25;
-    setEnemyInfo({ pool: ENEMY_MANPOWER, field: 0, limit: FIELD_LIMIT_BASE });
+    setEnemyInfo({ pool: ENEMY_MANPOWER * 2, field: 0, limit: FIELD_LIMIT_BASE });
+    setPrepareLeft(0);
+    setAirRuns([]);
     setSelectedUnitIds(new Set());
     setOpenCategory(null);
     setSelectedShop(null);
@@ -252,6 +317,12 @@ export default function App() {
     setUnits([]);
     setCam({ x: sectorCenterX(1), y: ARENA_HEIGHT / 2, zoom: 1 });
     artyCooldownRef.current = 10;
+    openFirePlayedRef.current = false;
+    riflemanLastShotRef.current.clear();
+    squadStateRef.current.clear();
+    modsRef.current = createRunModifiers();
+    perkPendingRef.current = false;
+    setPendingPerks(null);
     placeTent(1);
   }, [placeTent]);
 
@@ -260,6 +331,8 @@ export default function App() {
     setMenuOpen(false);
     setPhase('prepare');
     phaseRef.current = 'prepare';
+    stopAmbience(); // in case a prior battle's ambience was still looping (redeploy from 'ended')
+    startMusic();
   }, [mapSeed, startingGold, resetBattleField]);
 
   const returnToMenu = useCallback(() => {
@@ -267,39 +340,87 @@ export default function App() {
     phaseRef.current = 'menu';
     setMenuOpen(true);
     setResult(null);
+    stopMusic();
+    stopAmbience();
   }, []);
 
-  const spawnSquad = useCallback((squadType: SquadType) => {
+  const choosePerk = useCallback((perk: Perk) => {
+    perk.apply({ mods: modsRef.current, units: unitsRef.current });
+    setUnits(unitsRef.current.map(u => ({ ...u })));
+    setPendingPerks(null);
+    perkPendingRef.current = false;
+  }, []);
+
+  const spawnSquad = useCallback((
+    squadType: SquadType,
+    opts?: { memberClass?: UnitClass; autonomous?: boolean; silent?: boolean; statMul?: number },
+  ) => {
     const def = SQUAD_DEFS[squadType];
     const front = playerFrontSectorRef.current;
     const tent = findTent(unitsRef.current);
+    const autonomous = opts?.autonomous ?? false;
+    const memberClass = opts?.memberClass ?? def.memberClass;
+    if (!opts?.silent) {
+      const deploySfx = DEPLOY_SFX[squadType];
+      if (deploySfx) playSfx(deploySfx);
+    }
+
+    // Bake in veterancy and any reward stat boost for each member
+    const finishMember = (u: Unit) => {
+      applyVeterancy(u, modsRef.current);
+      if (opts?.statMul && opts.statMul !== 1) {
+        u.maxHp = Math.round(u.maxHp * opts.statMul);
+        u.hp = u.maxHp;
+        u.attack = Math.round(u.attack * opts.statMul);
+        u.armor = Math.round(u.armor * opts.statMul);
+      }
+    };
+
+    idCounter.current += 1;
+    const squadId = `squad-${idCounter.current}`;
+    const memberIds: string[] = [];
+    // Deterministic per-squad spread so squads sharing a line/lane don't
+    // converge onto the exact same point (see squadLaneJitter for why).
+    const jitter = squadLaneJitter(squadId);
 
     // Pick the least crowded defense slot
     const slotCounts = SLOT_YS.map(y =>
       squadsRef.current.filter(s => s.team === 'player' && Math.abs(s.slotY - y) < 40).length,
     );
-    const slotY = SLOT_YS[slotCounts.indexOf(Math.min(...slotCounts))];
+    const slotY = SLOT_YS[slotCounts.indexOf(Math.min(...slotCounts))] + jitter.y;
 
     const rallyX = tent ? tent.x - 60 : sectorRightEdge(front) - 90;
     const rallyY = tent
       ? Math.max(140, Math.min(ARENA_HEIGHT - 140, tent.y + (slotY - ARENA_HEIGHT / 2) * 0.4))
       : 160 + Math.random() * (ARENA_HEIGHT - 320);
 
-    const rearSector = Math.min(SECTOR_COUNT, front + 2);
+    const buildSector = Math.min(SECTOR_COUNT, front + 1);
     const slotX = squadType === 'engineer'
-      ? sectorLeftEdge(rearSector) + 300
-      : defenseLineX(front);
+      ? sectorLeftEdge(buildSector) + 280
+      : defenseLineX(front) + jitter.x;
 
-    idCounter.current += 1;
-    const squadId = `squad-${idCounter.current}`;
-    const memberIds: string[] = [];
+    const baseSquad = {
+      id: squadId,
+      team: 'player' as const,
+      squadType,
+      memberIds,
+      state: 'advancing' as const,
+      slotX, slotY, rallyX, rallyY,
+      recentDamage: 0,
+      suppressTimer: 0,
+      buildTimer: 4,
+      builtCount: 0,
+      reinforceTimer: 0,
+      autonomous,
+    };
 
-    if (squadType === 'mg') {
+    if (squadType === 'mg' && !opts?.memberClass) {
       idCounter.current += 1;
       const gunnerId = `pu-${idCounter.current}`;
       const gunner = createUnit('mg_gunner', 'player', rallyX, rallyY, gunnerId);
       gunner.squadId = squadId;
       gunner.mgCrewRole = 'gunner';
+      finishMember(gunner);
       unitsRef.current.push(gunner);
       memberIds.push(gunnerId);
 
@@ -309,55 +430,26 @@ export default function App() {
         const assistant = createUnit('mg_assistant', 'player', rallyX + (i + 1) * 16, rallyY + 12, aid);
         assistant.squadId = squadId;
         assistant.mgCrewRole = 'assistant';
+        finishMember(assistant);
         unitsRef.current.push(assistant);
         memberIds.push(aid);
       }
 
-      squadsRef.current.push({
-        id: squadId,
-        team: 'player',
-        squadType,
-        memberIds,
-        mgGunnerId: gunnerId,
-        state: 'advancing',
-        slotX,
-        slotY,
-        rallyX,
-        rallyY,
-        recentDamage: 0,
-        suppressTimer: 0,
-        buildTimer: 4,
-        builtCount: 0,
-        reinforceTimer: 0,
-      });
+      squadsRef.current.push({ ...baseSquad, mgGunnerId: gunnerId });
       return;
     }
 
     for (let i = 0; i < def.size; i++) {
       idCounter.current += 1;
       const id = `pu-${idCounter.current}`;
-      const unit = createUnit(def.memberClass, 'player', rallyX + (i % 3) * 18 - 18, rallyY + Math.floor(i / 3) * 20, id);
+      const unit = createUnit(memberClass, 'player', rallyX + (i % 3) * 18 - 18, rallyY + Math.floor(i / 3) * 20, id);
       unit.squadId = squadId;
+      finishMember(unit);
       unitsRef.current.push(unit);
       memberIds.push(id);
     }
 
-    squadsRef.current.push({
-      id: squadId,
-      team: 'player',
-      squadType,
-      memberIds,
-      state: 'advancing',
-      slotX,
-      slotY,
-      rallyX,
-      rallyY,
-      recentDamage: 0,
-      suppressTimer: 0,
-      buildTimer: 4,
-      builtCount: 0,
-      reinforceTimer: 0,
-    });
+    squadsRef.current.push(baseSquad);
   }, []);
 
   const queueSquad = useCallback((squadType: SquadType) => {
@@ -377,14 +469,16 @@ export default function App() {
     deployBoostRef.current = BATTLE_DEPLOY_BOOST_SEC;
     sectorEmptyTimerRef.current = 0;
     fallbackGraceRef.current = 0;
-    enemyPoolRef.current = ENEMY_MANPOWER;
-    groupTimerRef.current = 5;
-    groupCounterRef.current = 0;
-    for (const item of queueRef.current) {
-      item.remaining = Math.min(item.remaining, 1);
-    }
+    waveRef.current = createWaveManagerState();
+    airRef.current = createAirSupportState();
+    allyGoldRef.current = Math.max(allyGoldRef.current, goldRef.current);
+    allySpendTimerRef.current = 0;
+    openFirePlayedRef.current = false;
+    playSfx('starting_speech');
+    startAmbience();
     unitsRef.current = [...unitsRef.current, ...spawnEnemyHQDefenses(mapSeed)];
     setUnits(unitsRef.current.map(u => ({ ...u })));
+    setPrepareLeft(Math.ceil(waveRef.current.prepareTimer));
   }, [mapSeed]);
 
   const handleCategoryClick = (cat: ShopCategory) => {
@@ -461,6 +555,7 @@ export default function App() {
     const pos = screenToWorld(clientX, clientY);
     const hit = pos ? unitsRef.current.find(u =>
       u.team === 'player' && u.hp > 0 && !STRUCTURE_CLASSES.has(u.unitClass) &&
+      u.unitClass !== 'player_ally' &&
       Math.hypot(u.x - pos.x, u.y - pos.y) < 24,
     ) : undefined;
     if (hit) {
@@ -470,19 +565,31 @@ export default function App() {
     }
   }, [screenToWorld, expandToSquads]);
 
-  const retreatSelected = useCallback(() => {
+  const retreatSelectedToLine = useCallback(() => {
     const front = playerFrontSectorRef.current;
-    const tent = findTent(unitsRef.current);
-    const rallyX = tent ? tent.x - 50 : sectorRightEdge(front) - 90;
     for (const squad of squadsRef.current) {
       if (squad.team !== 'player') continue;
       if (!squad.memberIds.some(id => selectedUnitIdsRef.current.has(id))) continue;
-      if (squad.state === 'suppressed') continue; // pinned squads cannot retreat
-      squad.rallyX = rallyX;
-      squad.rallyY = tent
-        ? Math.max(140, Math.min(ARENA_HEIGHT - 140, tent.y + (squad.slotY - ARENA_HEIGHT / 2) * 0.5))
-        : Math.max(140, Math.min(ARENA_HEIGHT - 140, squad.slotY));
+      if (squad.state === 'suppressed') continue;
+      const line = defenseLineRally(squad, front);
+      squad.slotX = line.x;
+      squad.rallyX = line.x;
+      squad.rallyY = line.y;
       squad.state = 'retreating';
+    }
+    setSelectedUnitIds(new Set());
+  }, []);
+
+  const retreatSelectedToTent = useCallback(() => {
+    const front = playerFrontSectorRef.current;
+    for (const squad of squadsRef.current) {
+      if (squad.team !== 'player') continue;
+      if (!squad.memberIds.some(id => selectedUnitIdsRef.current.has(id))) continue;
+      if (squad.state === 'suppressed') continue;
+      const rear = rearRallyPoint(squad, unitsRef.current, front);
+      squad.rallyX = rear.x;
+      squad.rallyY = rear.y;
+      squad.state = 'routing';
     }
     setSelectedUnitIds(new Set());
   }, []);
@@ -610,7 +717,7 @@ export default function App() {
     try { (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId); } catch { /* noop */ }
   };
 
-  const handleWheel = (e: React.WheelEvent) => {
+  const handleWheel = useCallback((e: WheelEvent) => {
     e.preventDefault();
     const pos = screenToWorld(e.clientX, e.clientY);
     if (!pos) return;
@@ -623,7 +730,16 @@ export default function App() {
       const newY = pos.y - (pos.y - c.y) * (scaleOld / scaleNew);
       return { x: newX, y: newY, zoom: newZoom };
     });
-  };
+  }, [screenToWorld, fitScale]);
+
+  // Native (non-passive) wheel listener so preventDefault actually blocks page/trackpad zoom.
+  // Depends on menuOpen too since the viewport div only exists once the menu is closed.
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => el.removeEventListener('wheel', handleWheel);
+  }, [handleWheel, menuOpen]);
 
   // Game loop
   useEffect(() => {
@@ -646,15 +762,23 @@ export default function App() {
     };
 
     const loop = (now: number) => {
+      // Frozen while a roguelite perk choice is open
+      if (perkPendingRef.current) {
+        last = now;
+        raf = requestAnimationFrame(loop);
+        return;
+      }
       const rawDelta = Math.min(0.05, (now - last) / 1000);
       last = now;
       const delta = rawDelta * gameSpeedRef.current;
       const p = phaseRef.current;
 
       if (p === 'prepare' || p === 'battle') {
-        // Production line ticks in both phases
+        // Production line ticks in both phases, but builds fast while setting up
+        // before the battle — full build times only apply once fighting starts.
         if (queueRef.current.length > 0) {
-          queueRef.current[0].remaining -= delta;
+          const prodDelta = p === 'prepare' ? delta * 6 : delta;
+          queueRef.current[0].remaining -= prodDelta;
           if (queueRef.current[0].remaining <= 0) {
             const done = queueRef.current.shift()!;
             spawnSquad(done.squadType);
@@ -672,6 +796,7 @@ export default function App() {
           tentRebuildRef.current = 25;
         }
 
+        const enemyPoolFrac = (waveRef.current.enemyPool + waveRef.current.allyPool) / (2 * ENEMY_MANPOWER);
         updateBattle({
           units: unitsRef.current,
           squads: squadsRef.current,
@@ -681,7 +806,9 @@ export default function App() {
           strikes: strikesRef.current,
           frontSector: playerFrontSectorRef.current,
           deployBoostTimer: deployBoostRef.current,
-          enemyIntensity: 1 - enemyPoolRef.current / ENEMY_MANPOWER,
+          enemyIntensity: 1 - waveRef.current.enemyPool / ENEMY_MANPOWER,
+          enemyDesperation: enemyPoolFrac < 0.35 ? (0.35 - enemyPoolFrac) / 0.35 : 0,
+          engineerBuildMul: modsRef.current.engineerBuildMul,
           throwGrenade,
         });
 
@@ -689,11 +816,42 @@ export default function App() {
           deployBoostRef.current = Math.max(0, deployBoostRef.current - delta);
         }
 
+        // Weapon fire sfx: detect riflemen who just fired this tick
+        for (const u of unitsRef.current) {
+          if (u.unitClass !== 'rifleman' || u.hp <= 0 || !u.lastShotTime) continue;
+          if (riflemanLastShotRef.current.get(u.id) !== u.lastShotTime) {
+            riflemanLastShotRef.current.set(u.id, u.lastShotTime);
+            playSfx('rifleman_weapon_shot');
+          }
+        }
+
+        // Retreat voice + salvage gold: detect our own squads newly falling
+        // back (either a local pullback or a full rout — both count, since a
+        // squad can jump straight to 'routing' without passing through
+        // 'retreating' first). Reward scales with captured sectors so pulling
+        // veterans out of a fight stays worthwhile deep into a run.
+        for (const squad of squadsRef.current) {
+          if (squad.team !== 'player' || squad.autonomous) continue;
+          const prev = squadStateRef.current.get(squad.id);
+          const wasFallingBack = prev === 'retreating' || prev === 'routing';
+          const isFallingBack = squad.state === 'retreating' || squad.state === 'routing';
+          if (!wasFallingBack && isFallingBack) {
+            const isTankSquad = squad.squadType === 'tank' || squad.squadType === 'medium_tank' || squad.squadType === 'heavy_tank';
+            playSfx(isTankSquad ? 'tank_retreat' : 'rifleman_retreat');
+            const aliveMembers = squad.memberIds.filter(id =>
+              unitsRef.current.some(u => u.id === id && u.hp > 0),
+            ).length;
+            const captured = playerFrontSectorRef.current - 1;
+            goldRef.current += Math.round(aliveMembers * RETREAT_GOLD_PER_MEMBER * (1 + captured * 0.25));
+          }
+          squadStateRef.current.set(squad.id, squad.state);
+        }
+
         // Reinforce resting squads at the medical tent (gold per missing member)
         const tent = findTent(unitsRef.current);
         if (tent) {
           for (const squad of squadsRef.current) {
-            if (squad.team !== 'player' || squad.state !== 'resting') continue;
+            if (squad.team !== 'player' || squad.state !== 'resting' || squad.autonomous) continue;
             const def = SQUAD_DEFS[squad.squadType];
             const alive = unitsRef.current.filter(u => u.squadId === squad.id && u.hp > 0);
             if (alive.length === 0 || alive.length >= def.size) continue;
@@ -714,6 +872,7 @@ export default function App() {
                   id,
                 );
                 nu.squadId = squad.id;
+                applyVeterancy(nu, modsRef.current);
                 unitsRef.current.push(nu);
                 squad.memberIds.push(id);
               }
@@ -731,55 +890,126 @@ export default function App() {
             if (u.team === 'enemy') enemyKills += 1;
           }
         });
+        if (corpsesRef.current.length > MAX_CORPSES) {
+          corpsesRef.current = corpsesRef.current.slice(-MAX_CORPSES);
+        }
         if (enemyKills > 0) goldRef.current += enemyKills * KILL_BOUNTY;
         unitsRef.current = unitsRef.current.filter(u => u.hp > 0);
 
         // Cull wiped squads
-        squadsRef.current = squadsRef.current.filter(squad =>
-          squad.memberIds.some(id => unitsRef.current.some(u => u.id === id)),
-        );
+        let playerSquadWiped = false;
+        squadsRef.current = squadsRef.current.filter(squad => {
+          const alive = squad.memberIds.some(id => unitsRef.current.some(u => u.id === id));
+          if (!alive) {
+            squadStateRef.current.delete(squad.id);
+            if (squad.team === 'player' && !squad.autonomous) playerSquadWiped = true;
+          }
+          return alive;
+        });
+        if (playerSquadWiped) playSfx('rifleman_wiped');
       }
 
       if (p === 'battle') {
-        // Passive income
-        goldFractionRef.current += PASSIVE_INCOME * delta;
+        const enemyDrain = 1 - (waveRef.current.enemyPool + waveRef.current.allyPool) / (2 * ENEMY_MANPOWER);
+        const passiveIncome = PASSIVE_INCOME + enemyDrain * PASSIVE_INCOME_LATE_BONUS;
+
+        goldFractionRef.current += passiveIncome * modsRef.current.incomeMul * delta;
         if (goldFractionRef.current >= 1) {
           const whole = Math.floor(goldFractionRef.current);
           goldRef.current += whole;
           goldFractionRef.current -= whole;
         }
 
-        // Attacker manpower: continuous groups limited by field cap; captured
-        // sectors raise the cap and speed up reinforcements (momentum)
-        groupTimerRef.current -= delta;
-        if (groupTimerRef.current <= 0) {
-          const captured = playerFrontSectorRef.current - 1;
-          const front = playerFrontSectorRef.current;
-          const poolRatio = enemyPoolRef.current / ENEMY_MANPOWER;
-          const intensity = 1 - poolRatio;
-          const fieldLimit = FIELD_LIMIT_BASE + captured * FIELD_LIMIT_PER_SECTOR;
-          const field = unitsRef.current.filter(u => u.team === 'enemy' && u.hp > 0).length;
-          if (enemyPoolRef.current > 0 && field < fieldLimit) {
-            let maxBudget = 42 + intensity * 95 + captured * 18;
-            if (front === 1) maxBudget = 48 + intensity * 72;
-            const budget = Math.min(
-              enemyPoolRef.current,
-              maxBudget + Math.random() * (18 + intensity * 42),
-            );
-            groupCounterRef.current += 1;
-            const group = generateEnemyGroup(mapSeed, groupCounterRef.current, budget, {
-              intensity,
-              frontSector: front,
-              poolRatio,
-              playerArmy: scanPlayerArmy(unitsRef.current),
+        // WaveManager: prepare window, continuous pressure, no empty ghost waves
+        const waveResult = tickWaves(
+          waveRef.current,
+          unitsRef.current,
+          delta,
+          mapSeed,
+          playerFrontSectorRef.current,
+        );
+        if (waveResult.spawned.length > 0) {
+          unitsRef.current = [...unitsRef.current, ...waveResult.spawned];
+        }
+        if (waveResult.openFire || (!openFirePlayedRef.current && waveResult.spawned.length > 0)) {
+          openFirePlayedRef.current = true;
+          playSfx('open_fire');
+        }
+
+        artyCooldownRef.current -= delta;
+        if (artyCooldownRef.current <= 0) {
+          const target = pickArtilleryTarget(unitsRef.current, playerFrontSectorRef.current);
+          if (target) {
+            throwGrenade(target.x, target.y, 72, 82, 1.9, {
+              kind: 'arty', originX: ENEMY_HQ_WIDTH / 2, originY: target.y,
             });
-            enemyPoolRef.current = Math.max(0, enemyPoolRef.current - groupCost(group));
-            unitsRef.current = [...unitsRef.current, ...group];
           }
-          let interval = (ENEMY_GROUP_INTERVAL + Math.random() * 2.5) * Math.pow(0.88, front - 1);
-          interval *= 1.15 - intensity * 0.6;
-          if (front === 1) interval *= 1.1;
-          groupTimerRef.current = interval;
+          const poolFrac = (waveRef.current.enemyPool + waveRef.current.allyPool) / (2 * ENEMY_MANPOWER);
+          artyCooldownRef.current = 9 + Math.random() * 3 - (1 - poolFrac) * 3;
+        }
+
+        // Air support with visible plane runs
+        const mods = modsRef.current;
+        const airRequests = tickAirSupport(
+          airRef.current,
+          delta,
+          unitsRef.current,
+          playerFrontSectorRef.current,
+          mods.airStrikeLevel,
+          mods.strafingLevel,
+        );
+        for (const req of airRequests) {
+          throwGrenade(req.x, req.y, req.radius, req.damage, req.fuse, {
+            kind: req.kind,
+            originX: req.originX,
+            originY: req.originY,
+          });
+        }
+
+        // ── Heavy reward units queued by perks ────────────────────────────
+        while (mods.pendingHeavyTanks > 0) {
+          mods.pendingHeavyTanks -= 1;
+          // Reward instance is a genuine HEAVY TANK (not just a buffed light one),
+          // with a small heroic bonus on top of its already-strong base stats.
+          spawnSquad('heavy_tank', { silent: true, statMul: VET_STEP });
+          playSfx('heavy_armor_deployed');
+        }
+        while (mods.pendingHeavyArty > 0) {
+          mods.pendingHeavyArty -= 1;
+          const minX = playerSafeZoneMinX();
+          const tentU = findTent(unitsRef.current);
+          const existing = unitsRef.current.filter(u => u.unitClass === 'field_gun' && u.hp > 0).length;
+          idCounter.current += 1;
+          const gun = createUnit(
+            'field_gun', 'player',
+            minX + 70,
+            (tentU?.y ?? ARENA_HEIGHT / 2) + (existing % 3 - 1) * 120,
+            `heavyarty-${idCounter.current}`,
+          );
+          gun.shellCooldown = 0;
+          gun.maxHp = Math.round(gun.maxHp * PHI);
+          gun.hp = gun.maxHp;
+          gun.attack = Math.round(gun.attack * PHI);
+          gun.range = Math.round(gun.range * 1.4);
+          unitsRef.current.push(gun);
+        }
+
+        // Green ally gold (fights for us) — mirrors our own gold economy and
+        // auto-buys infantry squads that behave exactly like our own squads
+        allyGoldRef.current += passiveIncome * delta;
+        allySpendTimerRef.current -= delta;
+        if (allySpendTimerRef.current <= 0) {
+          allySpendTimerRef.current = 1.5;
+          let pick: SquadType | null = null;
+          let bestCost = 0;
+          for (const t of ALLY_COMBAT_SQUAD_TYPES) {
+            const cost = SQUAD_DEFS[t].cost;
+            if (cost <= allyGoldRef.current && cost > bestCost) { bestCost = cost; pick = t; }
+          }
+          if (pick) {
+            allyGoldRef.current -= SQUAD_DEFS[pick].cost;
+            spawnSquad(pick, { memberClass: 'player_ally', autonomous: true, silent: true });
+          }
         }
 
         // Artillery + grenades detonation
@@ -794,6 +1024,9 @@ export default function App() {
               x: strike.x, y: strike.y, id: strike.id,
               size: strike.radius, intensity,
             });
+            if (cratersRef.current.length > MAX_CRATERS) {
+              cratersRef.current = cratersRef.current.slice(-MAX_CRATERS);
+            }
             applyAreaDamage(unitsRef.current, squadsRef.current, strike.x, strike.y, strike.radius, strike.damage ?? 70);
           }
         });
@@ -822,7 +1055,11 @@ export default function App() {
               playerFrontSectorRef.current = front + 1;
               setPlayerFrontSector(front + 1);
               sectorEmptyTimerRef.current = 0;
-              fallbackGraceRef.current = 18;
+              fallbackGraceRef.current = 23;
+              playSfx('sector_overrun');
+              // Roguelite reward: freeze and offer two perks
+              perkPendingRef.current = true;
+              setPendingPerks(pickTwoPerks());
             } else {
               setResult('lose');
               setPhase('ended');
@@ -844,15 +1081,25 @@ export default function App() {
           setResult('lose');
           setPhase('ended');
           phaseRef.current = 'ended';
-        } else if (!enemiesAlive && enemyPoolRef.current <= 0) {
-          setResult('win');
-          setPhase('ended');
-          phaseRef.current = 'ended';
+        } else if (!enemiesAlive && waveRef.current.prepareTimer <= 0 && waveRef.current.openFirePlayed) {
+          // Pool regen keeps late pressure — win by clearing the field for a stretch
+          winClearTimerRef.current += delta;
+          if (winClearTimerRef.current > 8) {
+            setResult('win');
+            setPhase('ended');
+            phaseRef.current = 'ended';
+          }
+        } else {
+          winClearTimerRef.current = 0;
         }
       }
 
       if (p === 'prepare' || p === 'battle') {
-        syncState();
+        syncAccumRef.current += delta;
+        if (syncAccumRef.current >= SYNC_INTERVAL_SEC) {
+          syncAccumRef.current = 0;
+          syncState();
+        }
       }
 
       raf = requestAnimationFrame(loop);
@@ -864,10 +1111,12 @@ export default function App() {
 
   const offsetX = viewportSize.w / 2 - cam.x * effectiveScale;
   const offsetY = viewportSize.h / 2 - cam.y * effectiveScale;
-  const playerCount = units.filter(u => u.team === 'player' && !STRUCTURE_CLASSES.has(u.unitClass)).length;
+  const playerCount = units.filter(u =>
+    u.team === 'player' && !STRUCTURE_CLASSES.has(u.unitClass) && u.unitClass !== 'player_ally',
+  ).length;
 
   return (
-    <div className="relative w-screen h-[100dvh] overflow-hidden bg-[#1a2f22] text-zinc-100 select-none touch-manipulation">
+    <div className="relative w-screen h-[100dvh] overflow-hidden bg-[#141d26] text-zinc-100 select-none touch-manipulation">
       <MainMenu
         isOpen={menuOpen}
         mapSeed={mapSeed}
@@ -885,54 +1134,31 @@ export default function App() {
 
       {!menuOpen && (
         <>
-          <div className="absolute top-0 inset-x-0 z-40 flex items-center justify-between gap-2 px-2 sm:px-4 py-2 bg-gradient-to-b from-black/55 to-transparent pointer-events-none">
-            <div className="flex items-center gap-2 pointer-events-auto min-w-0">
-              <button type="button" onClick={returnToMenu}
-                className="px-3 py-2 sm:px-2.5 sm:py-1.5 rounded-lg bg-slate-950/70 border border-white/10 text-[10px] font-black uppercase hover:bg-white/10">
-                Menu
-              </button>
-              <div className="font-mono text-[9px] sm:text-[10px] text-emerald-200 truncate">
-                #{mapSeed} · SECTOR {playerFrontSector}/{SECTOR_COUNT}
-              </div>
-            </div>
-
-            {phase === 'battle' && (
-              <div className="hidden md:flex flex-col items-center gap-0.5 pointer-events-none min-w-[180px]">
-                <div className="text-[9px] font-mono text-rose-200 uppercase tracking-wider">
-                  Enemy manpower {enemyInfo.pool} · field {enemyInfo.field}/{enemyInfo.limit}
-                </div>
-                <div className="w-44 h-1.5 bg-black/60 rounded-full overflow-hidden border border-white/10">
-                  <div className="h-full bg-rose-500 transition-all duration-300"
-                    style={{ width: `${Math.max(0, (enemyInfo.pool / ENEMY_MANPOWER) * 100)}%` }} />
-                </div>
-              </div>
-            )}
-
-            <div className="flex items-center gap-2 font-mono text-[10px] pointer-events-auto shrink-0">
-              <span className="text-amber-300 font-black">{gold}G</span>
-              <span className="text-blue-300">{playerCount}</span>
-              <span className="text-rose-300">{enemyInfo.field}</span>
-              <span className="text-zinc-400 hidden sm:inline">ZOOM {Math.round(cam.zoom * 100)}%</span>
-              <select value={gameSpeed} onChange={e => setGameSpeed(Number(e.target.value))}
-                className="bg-slate-950/80 border border-white/10 rounded px-1.5 py-1 text-white text-[10px]">
-                <option value={0.5}>0.5x</option>
-                <option value={1}>1x</option>
-                <option value={2}>2x</option>
-                <option value={3}>3x</option>
-              </select>
-            </div>
-          </div>
+          <TopHud
+            phase={phase}
+            mapSeed={mapSeed}
+            playerFrontSector={playerFrontSector}
+            sectorCount={SECTOR_COUNT}
+            prepareLeft={prepareLeft}
+            enemyInfo={enemyInfo}
+            enemyManpowerMax={ENEMY_MANPOWER * 2}
+            gold={gold}
+            playerCount={playerCount}
+            zoomPercent={Math.round(cam.zoom * 100)}
+            gameSpeed={gameSpeed}
+            onGameSpeedChange={setGameSpeed}
+            onMenu={returnToMenu}
+          />
 
           <div className="absolute inset-0 flex items-center justify-center p-1 pt-12 pb-[9.5rem] sm:pb-32">
             <div
               ref={viewportRef}
-              className="relative w-full h-full max-w-[1600px] overflow-hidden rounded-xl border border-emerald-700/35 bg-[#4a7d58]"
+              className="relative w-full h-full max-w-[1600px] overflow-hidden rounded-xl border border-sky-200/25 bg-[#cfd9de]"
               style={{ cursor: selectedShop ? 'crosshair' : 'grab', touchAction: 'none' }}
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
               onPointerCancel={handlePointerUp}
-              onWheel={handleWheel}
               onContextMenu={e => e.preventDefault()}
             >
               <div
@@ -942,18 +1168,19 @@ export default function App() {
                   height: ARENA_HEIGHT,
                   transform: `translate(${offsetX}px, ${offsetY}px) scale(${effectiveScale})`,
                   transformOrigin: '0 0',
-                  background: '#4a7d58',
+                  background: '#cfd9de',
                 }}
                 data-tick={tick}
               >
-                {/* Subtle ground variation + grass texture */}
+                {/* Subtle ground variation — snowdrifts and packed-down patches */}
                 <div className="absolute inset-0 pointer-events-none"
                   style={{
                     backgroundImage: [
-                      'radial-gradient(560px 340px at 18% 30%, rgba(255,255,230,0.06), transparent 70%)',
-                      'radial-gradient(640px 420px at 55% 75%, rgba(30,60,35,0.08), transparent 70%)',
-                      'radial-gradient(520px 300px at 80% 25%, rgba(255,255,230,0.05), transparent 70%)',
-                      'radial-gradient(700px 380px at 38% 55%, rgba(30,60,35,0.06), transparent 70%)',
+                      'radial-gradient(560px 340px at 18% 30%, rgba(255,255,255,0.5), transparent 70%)',
+                      'radial-gradient(640px 420px at 55% 75%, rgba(150,175,190,0.18), transparent 70%)',
+                      'radial-gradient(520px 300px at 80% 25%, rgba(255,255,255,0.4), transparent 70%)',
+                      'radial-gradient(700px 380px at 38% 55%, rgba(140,165,182,0.16), transparent 70%)',
+                      'radial-gradient(460px 260px at 8% 82%, rgba(255,255,255,0.35), transparent 68%)',
                     ].join(', '),
                   }}
                 />
@@ -1010,6 +1237,7 @@ export default function App() {
 
                 <TerrainLayer terrain={terrain} craters={craters} corpses={corpses} />
                 <ArtilleryLayer strikes={strikes} />
+                <AirLayer runs={airRuns} />
                 <ProjectileLayer projectiles={projectiles} />
 
                 {units.map(unit => (
@@ -1018,7 +1246,7 @@ export default function App() {
                     unit={unit}
                     isSelected={selectedUnitIds.has(unit.id)}
                     onClick={() => {
-                      if (unit.team === 'player' && !STRUCTURE_CLASSES.has(unit.unitClass)) {
+                      if (unit.team === 'player' && !STRUCTURE_CLASSES.has(unit.unitClass) && unit.unitClass !== 'player_ally') {
                         setSelectedUnitIds(expandToSquads(new Set([unit.id])));
                         setSelectedShop(null);
                         setOpenCategory(null);
@@ -1027,7 +1255,7 @@ export default function App() {
                   />
                 ))}
 
-                {weatherEffect && <div className="absolute inset-0 pointer-events-none bg-white/5" />}
+                {weatherEffect && <SnowLayer width={ARENA_WIDTH} height={ARENA_HEIGHT} seed={mapSeed} />}
               </div>
 
               {phase === 'prepare' && (
@@ -1048,7 +1276,7 @@ export default function App() {
                 <div className="md:hidden flex items-center gap-2 justify-center">
                   <span className="text-[8px] font-mono text-rose-200 uppercase whitespace-nowrap">Enemy {enemyInfo.pool}</span>
                   <div className="w-28 h-1 bg-black/60 rounded-full overflow-hidden border border-white/10">
-                    <div className="h-full bg-rose-500" style={{ width: `${Math.max(0, (enemyInfo.pool / ENEMY_MANPOWER) * 100)}%` }} />
+                    <div className="h-full bg-rose-500" style={{ width: `${Math.max(0, (enemyInfo.pool / (ENEMY_MANPOWER * 2)) * 100)}%` }} />
                   </div>
                   <span className="text-[8px] font-mono text-rose-200 whitespace-nowrap">FIELD {enemyInfo.field}/{enemyInfo.limit}</span>
                 </div>
@@ -1073,12 +1301,6 @@ export default function App() {
                     Start Battle
                   </button>
                 )}
-                {phase === 'battle' && selectedUnitIds.size > 0 && (
-                  <button type="button" onClick={retreatSelected}
-                    className="px-4 py-2.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-[10px] font-black uppercase">
-                    Retreat to tent ({selectedUnitIds.size})
-                  </button>
-                )}
                 {phase === 'ended' && (
                   <>
                     <div className={`px-4 py-2 rounded-xl font-black text-sm ${result === 'win' ? 'text-emerald-200 bg-emerald-500/10 border border-emerald-500/40' : 'text-rose-200 bg-rose-500/10 border border-rose-500/40'}`}>
@@ -1091,6 +1313,17 @@ export default function App() {
               </div>
             </div>
           </div>
+
+          <UnitPanel
+            selectedCount={selectedUnitIds.size}
+            phase={phase}
+            onRetreatToLine={retreatSelectedToLine}
+            onRetreatToTent={retreatSelectedToTent}
+          />
+
+          {pendingPerks && (
+            <PerkModal perks={pendingPerks} lostSector={playerFrontSector - 1} onChoose={choosePerk} />
+          )}
         </>
       )}
     </div>

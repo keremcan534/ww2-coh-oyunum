@@ -45,7 +45,7 @@ export const ArtilleryLayer: React.FC<ArtilleryLayerProps> = ({ strikes }) => {
 
         if (!strike.exploded) {
           const ratio = Math.max(0, strike.timer / strike.duration);
-          const showTrail = (kind === 'arty' || isMortar) && strike.originX != null && strike.originY != null;
+          const showTrail = (kind === 'arty' || isMortar || kind === 'shell') && strike.originX != null && strike.originY != null;
 
           return (
             <React.Fragment key={strike.id}>

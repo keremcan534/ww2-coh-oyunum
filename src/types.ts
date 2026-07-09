@@ -1,4 +1,5 @@
 export type Team = 'player' | 'enemy';
+export type Phase = 'menu' | 'prepare' | 'battle' | 'ended';
 export type UnitClass =
   | 'rifleman'
   | 'mg_gunner'
@@ -19,12 +20,16 @@ export type UnitClass =
   | 'trench'
   | 'foxhole'
   | 'light_tank'
+  | 'medium_tank'
+  | 'heavy_tank'
   | 'mg_assistant'
-  | 'deployed_mg';
+  | 'deployed_mg'
+  | 'player_ally'
+  | 'enemy_ally';
 
 export type ShopCategory = 'units' | 'buildings' | 'defensive';
 
-export type SquadType = 'rifle' | 'mg' | 'assault' | 'at' | 'tank' | 'engineer' | 'medic';
+export type SquadType = 'rifle' | 'mg' | 'assault' | 'at' | 'tank' | 'medium_tank' | 'heavy_tank' | 'engineer' | 'medic';
 
 export type SquadState =
   | 'advancing'
@@ -49,6 +54,9 @@ export interface Squad {
   buildTimer: number;
   builtCount: number;
   reinforceTimer: number;
+  /** Green ally squad: AI-run, fights like a player squad but not selectable
+   * and not reinforced from the player's gold. */
+  autonomous?: boolean;
   /** MG squad: current gunner unit id */
   mgGunnerId?: string;
   /** MG squad: id of deployed_mg on ground when crew wiped / gunner killed */
@@ -121,6 +129,7 @@ export interface Unit {
 export interface SeededTerrain {
   seed: number;
   trees?: { x: number; y: number }[];
+  rocks?: { x: number; y: number; size: number }[];
   hills: { cx: number; cy: number; r: number }[];
   houses: { x: number; y: number; width: number; height: number; type: number; angle: number }[];
 }

@@ -85,20 +85,40 @@ export const TerrainLayer: React.FC<TerrainLayerProps> = ({ terrain, craters, co
         ))}
       </div>
 
-      {/* TREES */}
+      {/* TREES — snow-dusted pines */}
       <div className="absolute inset-0 pointer-events-none">
         {terrain.trees?.map((tree, idx) => (
           <div
             key={`tree-${idx}`}
-            className="absolute transform -translate-x-1/2 -translate-y-1/2 rounded-full bg-gradient-to-br from-emerald-500 to-emerald-700 border border-emerald-800/70 shadow-[0_3px_8px_rgba(0,0,0,0.28)]"
+            className="absolute transform -translate-x-1/2 -translate-y-1/2 rounded-full bg-gradient-to-br from-emerald-800 to-emerald-950 border border-emerald-950/70 shadow-[0_3px_8px_rgba(0,0,0,0.3)]"
             style={{ left: tree.x, top: tree.y, width: 22, height: 22 }}
           >
-            <div className="absolute inset-1 rounded-full bg-emerald-400/70 blur-[1px]" />
+            <div className="absolute inset-1 rounded-full bg-emerald-700/60 blur-[1px]" />
+            <div
+              className="absolute rounded-full bg-white/90"
+              style={{ left: '18%', top: '10%', width: '55%', height: '38%' }}
+            />
           </div>
         ))}
       </div>
 
-      {/* HOUSES */}
+      {/* ROCKS / SNOW DRIFTS — fills otherwise-empty ground between clusters */}
+      <div className="absolute inset-0 pointer-events-none">
+        {terrain.rocks?.map((rock, idx) => (
+          <div
+            key={`rock-${idx}`}
+            className="absolute transform -translate-x-1/2 -translate-y-1/2 rounded-[40%] bg-gradient-to-br from-slate-400 to-slate-600 border border-slate-700/50 shadow-[0_2px_5px_rgba(0,0,0,0.25)]"
+            style={{ left: rock.x, top: rock.y, width: rock.size, height: rock.size * 0.72 }}
+          >
+            <div
+              className="absolute rounded-[40%] bg-white/85"
+              style={{ left: '10%', top: '-15%', width: '75%', height: '45%' }}
+            />
+          </div>
+        ))}
+      </div>
+
+      {/* HOUSES — snow-capped roofs */}
       <div className="absolute inset-0 pointer-events-none">
         {terrain.houses?.map((house, idx) => (
           <div
@@ -114,6 +134,7 @@ export const TerrainLayer: React.FC<TerrainLayerProps> = ({ terrain, craters, co
           >
             <div className="absolute inset-1 border border-slate-900/30 bg-slate-600 rounded-sm" />
             <div className="absolute top-1/2 left-0 right-0 h-1 bg-slate-900/50 -translate-y-1/2" />
+            <div className="absolute top-0 left-0 right-0 h-[38%] bg-white/85 rounded-t-sm" />
           </div>
         ))}
       </div>

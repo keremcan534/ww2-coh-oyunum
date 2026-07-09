@@ -1,6 +1,7 @@
 import type { ShopCategory, UnitClass, SquadType, ProductionItem } from '../types';
 import { UNIT_COSTS, SQUAD_DEFS } from '../constants';
 import { ShopCard } from './ShopCard';
+import { SquadCard } from './SquadCard';
 
 export const SHOP_CATALOG: Record<Exclude<ShopCategory, 'units'>, UnitClass[]> = {
   buildings: ['bunker', 'field_gun'],
@@ -13,7 +14,19 @@ const CATEGORY_LABELS: Record<ShopCategory, string> = {
   defensive: 'Defensive',
 };
 
-const SQUAD_ORDER: SquadType[] = ['rifle', 'mg', 'assault', 'at', 'tank', 'engineer', 'medic'];
+const SQUAD_ORDER: SquadType[] = ['rifle', 'mg', 'assault', 'at', 'tank', 'medium_tank', 'heavy_tank', 'engineer', 'medic'];
+
+const SQUAD_SHORT_LABEL: Record<SquadType, string> = {
+  rifle: 'RIFLE',
+  mg: 'MG',
+  assault: 'ASSAULT',
+  at: 'AT',
+  tank: 'LIGHT TK',
+  medium_tank: 'MED TK',
+  heavy_tank: 'HVY TK',
+  engineer: 'ENGINEER',
+  medic: 'MEDIC',
+};
 
 interface ShopPanelProps {
   openCategory: ShopCategory | null;
@@ -70,28 +83,20 @@ export function ShopPanel({ openCategory, selectedShop, gold, queue, onCategoryC
       </div>
 
       {openCategory === 'units' && (
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none justify-start sm:justify-center animate-in fade-in duration-150">
+        <div className="flex items-center gap-2.5 overflow-x-auto pb-1 px-1 scrollbar-none snap-x snap-mandatory justify-start sm:justify-center animate-in fade-in duration-150">
           {SQUAD_ORDER.map((type) => {
             const def = SQUAD_DEFS[type];
-            const affordable = gold >= def.cost;
             return (
-              <button
-                key={type}
-                type="button"
-                onClick={() => affordable && onQueueSquad(type)}
-                className={`flex flex-col items-start gap-0.5 rounded-lg px-3 py-2 sm:px-2.5 sm:py-1.5 border text-left transition-all min-h-[52px] ${
-                  affordable
-                    ? 'bg-[#15241b] border-emerald-900/60 hover:border-emerald-500/60 hover:bg-emerald-950/40 cursor-pointer active:scale-95'
-                    : 'bg-slate-950/40 border-white/5 opacity-40 cursor-not-allowed'
-                }`}
-              >
-                <span className="text-[10px] sm:text-[9px] font-black text-zinc-200 uppercase tracking-wide whitespace-nowrap">{def.label}</span>
-                <span className="text-[8px] font-mono text-zinc-500 whitespace-nowrap hidden sm:block">{def.desc}</span>
-                <span className="text-[9px] sm:text-[8px] font-mono whitespace-nowrap">
-                  <span className="text-amber-400 font-black">{def.cost}G</span>
-                  <span className="text-zinc-500"> · {def.buildTime}s</span>
-                </span>
-              </button>
+              <div key={type} className="snap-start">
+                <SquadCard
+                  type={type}
+                  label={SQUAD_SHORT_LABEL[type]}
+                  cost={def.cost}
+                  buildTime={def.buildTime}
+                  affordable={gold >= def.cost}
+                  onClick={() => onQueueSquad(type)}
+                />
+              </div>
             );
           })}
         </div>

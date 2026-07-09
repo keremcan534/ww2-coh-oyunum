@@ -1,5 +1,6 @@
 import React from 'react';
 import type { Unit } from '../types';
+import { TANK_CLASSES } from '../constants';
 
 interface Props {
   unit: Unit;
@@ -7,8 +8,34 @@ interface Props {
   onClick?: () => void;
 }
 
-function teamPalette(isPlayer: boolean) {
-  return isPlayer
+function teamPalette(unit: Unit) {
+  if (unit.unitClass === 'player_ally') {
+    return {
+      uni: '#16a34a',
+      uniDark: '#15803d',
+      uniLight: '#4ade80',
+      helmet: '#3f6212',
+      helmetRim: '#365314',
+      skin: '#d4a574',
+      gear: '#1e293b',
+      gearMid: '#334155',
+      boot: '#292524',
+    };
+  }
+  if (unit.unitClass === 'enemy_ally') {
+    return {
+      uni: '#9333ea',
+      uniDark: '#6b21a8',
+      uniLight: '#c084fc',
+      helmet: '#581c87',
+      helmetRim: '#4c1d95',
+      skin: '#c9956a',
+      gear: '#1c1917',
+      gearMid: '#292524',
+      boot: '#1c1917',
+    };
+  }
+  return unit.team === 'player'
     ? {
         uni: '#2563eb',
         uniDark: '#1d4ed8',
@@ -53,12 +80,17 @@ function infantryBody(p: ReturnType<typeof teamPalette>, stroke: string, sw: num
 
 export const UnitShape: React.FC<Props> = ({ unit, isSelected, onClick }) => {
   const isPlayer = unit.team === 'player';
-  const p = teamPalette(isPlayer);
-  const strokeColor = isSelected ? '#ffffff' : isPlayer ? '#93c5fd' : '#fca5a5';
+  const isPlayerAlly = unit.unitClass === 'player_ally';
+  const isEnemyAlly = unit.unitClass === 'enemy_ally';
+  const p = teamPalette(unit);
+  const strokeColor = isSelected
+    ? '#ffffff'
+    : isPlayerAlly ? '#86efac' : isEnemyAlly ? '#d8b4fe' : isPlayer ? '#93c5fd' : '#fca5a5';
   const strokeWidth = isSelected ? 2.2 : 1.2;
 
-  const isTank = unit.unitClass === 'light_tank';
-  const isInfantry = ['rifleman', 'mg_gunner', 'mg_assistant', 'assault_trooper', 'at_infantry', 'engineer', 'medic'].includes(unit.unitClass);
+  const isTank = TANK_CLASSES.has(unit.unitClass);
+  const tankScale = unit.unitClass === 'heavy_tank' ? 1.25 : unit.unitClass === 'medium_tank' ? 1.12 : 1;
+  const isInfantry = ['rifleman', 'mg_gunner', 'mg_assistant', 'assault_trooper', 'at_infantry', 'engineer', 'medic', 'player_ally', 'enemy_ally'].includes(unit.unitClass);
   const isGroundMg = unit.unitClass === 'deployed_mg';
 
   let faceAngle = isPlayer ? 180 : 0;
@@ -78,10 +110,17 @@ export const UnitShape: React.FC<Props> = ({ unit, isSelected, onClick }) => {
   } else if (unit.moveTarget) {
     faceAngle = (Math.atan2(unit.moveTarget.y - unit.y, unit.moveTarget.x - unit.x) * 180) / Math.PI;
   }
-  const svgSize = isTank ? 52 : isGroundMg ? 28 : isInfantry ? 30 : 24;
-  const viewBox = isTank ? '0 0 52 52' : isGroundMg ? '0 0 28 28' : isInfantry ? '0 0 28 28' : '0 0 24 24';
-  const pivot = isTank ? 26 : isInfantry || isGroundMg ? 14 : 12;
-  const muzzleOffset = unit.unitClass === 'bunker' ? 22 : unit.unitClass === 'light_tank' ? 34 : unit.unitClass === 'mg_gunner' ? 19 : unit.unitClass === 'at_infantry' ? 20 : 17;
+  const svgSize = isGroundMg ? 28 : isInfantry ? 30 : 24;
+  const viewBox = isTank ? '0 0 300 150' : isGroundMg ? '0 0 28 28' : isInfantry ? '0 0 28 28' : '0 0 24 24';
+  const pivot = isInfantry || isGroundMg ? 14 : 12;
+  // Tank art (src/gfx/gemini-svgbody.svg + gemini-svgturret.svg) lives in its
+  // own 300x150 (2:1) coordinate space with the turret ring at (130,75) —
+  // displayed non-square, unlike every other unit's square icon.
+  const svgWidth = isTank ? 80 * tankScale : svgSize;
+  const svgHeight = isTank ? 40 * tankScale : svgSize;
+  const pivotX = isTank ? 130 : pivot;
+  const pivotY = isTank ? 75 : pivot;
+  const muzzleOffset = unit.unitClass === 'bunker' ? 22 : isTank ? 41 * tankScale : unit.unitClass === 'mg_gunner' ? 19 : unit.unitClass === 'at_infantry' ? 20 : 17;
 
   const rot = (children: React.ReactNode) => (
     <g transform={`rotate(${faceAngle} ${pivot} ${pivot})`}>{children}</g>
@@ -115,6 +154,16 @@ export const UnitShape: React.FC<Props> = ({ unit, isSelected, onClick }) => {
             {(unit.mgSetupTimer ?? 0) > 0 && (
               <circle cx="14" cy="14" r="9" fill="none" stroke="#fbbf24" strokeWidth="1.2" strokeDasharray="3 2" opacity="0.85" />
             )}
+          </>,
+        );
+
+      case 'player_ally':
+      case 'enemy_ally':
+        return rot(
+          <>
+            {infantryBody(p, strokeColor, strokeWidth)}
+            <rect x="11.5" y="13.2" width="9.5" height="2.2" rx="0.6" fill={p.gearMid} />
+            <line x1="11" y1="14.3" x2="22.5" y2="13.5" stroke={p.gear} strokeWidth="2.2" strokeLinecap="round" />
           </>,
         );
 
@@ -202,40 +251,86 @@ export const UnitShape: React.FC<Props> = ({ unit, isSelected, onClick }) => {
           </>,
         );
 
-      case 'light_tank': {
-        const treadShift = Math.sin((unit.treadPhase ?? 0) * 2.2) * 1.2;
-        const wheelXs = [10, 16, 22, 28, 34, 40, 46];
+      case 'light_tank':
+      case 'medium_tank':
+      case 'heavy_tank': {
+        // Adapted from src/gfx/gemini-svgbody.svg + gemini-svgturret.svg —
+        // same coordinates, recolored onto the team palette (armor plates
+        // use p.uni/p.uniDark, hardware stays neutral gunmetal like every
+        // other unit's gear/gearMid).
+        const treadShift = Math.sin((unit.treadPhase ?? 0) * 2.2) * 7;
+        const wheelXs = [45, 75, 105, 135, 165, 195, 225];
+        const sw = strokeWidth * 3.85; // strokeWidth is tuned for the old 52px icon; this canvas is ~3.85x that
         return (
           <g>
-            <g transform={`rotate(${faceAngle} ${pivot} ${pivot})`}>
-              <ellipse cx="26" cy="28" rx="18" ry="9" fill="rgba(0,0,0,0.28)" />
-              <rect x="5" y="10" width="42" height="7.5" rx="2.5" fill="#292524" stroke="#1c1917" strokeWidth="1" />
-              <rect x="5" y="34.5" width="42" height="7.5" rx="2.5" fill="#292524" stroke="#1c1917" strokeWidth="1" />
+            <g transform={`rotate(${faceAngle} ${pivotX} ${pivotY})`}>
+              <ellipse cx="130" cy="98" rx="128" ry="46" fill="rgba(0,0,0,0.32)" />
+
+              {/* Tracks */}
+              <rect x="20" y="15" width="220" height="25" rx="4" fill="#292524" stroke="#0c0a09" strokeWidth="2" />
+              <rect x="20" y="110" width="220" height="25" rx="4" fill="#292524" stroke="#0c0a09" strokeWidth="2" />
               {wheelXs.map(x => (
-                <circle key={`tw-${x}`} cx={x + treadShift} cy="13.5" r="1.8" fill="#44403c" stroke="#57534e" strokeWidth="0.5" />
+                <circle key={`tw-${x}`} cx={x + treadShift} cy="27.5" r="10" fill="#3f3a35" stroke="#0c0a09" strokeWidth="2" />
               ))}
               {wheelXs.map(x => (
-                <circle key={`bw-${x}`} cx={x - treadShift} cy="38.5" r="1.8" fill="#44403c" stroke="#57534e" strokeWidth="0.5" />
+                <circle key={`tw2-${x}`} cx={x + treadShift} cy="27.5" r="3.8" fill="#5c554d" />
               ))}
+              {wheelXs.map(x => (
+                <circle key={`bw-${x}`} cx={x - treadShift} cy="122.5" r="10" fill="#3f3a35" stroke="#0c0a09" strokeWidth="2" />
+              ))}
+              {wheelXs.map(x => (
+                <circle key={`bw2-${x}`} cx={x - treadShift} cy="122.5" r="3.8" fill="#5c554d" />
+              ))}
+
+              {/* Hull main armor */}
               <path
-                d="M 10 17.5 L 40 17.5 Q 44 17.5 44 20.5 L 44 28.5 Q 44 31.5 40 31.5 L 10 31.5 Q 7 31.5 7 28.5 L 7 20.5 Q 7 17.5 10 17.5 Z"
+                d="M 30 25 L 230 25 L 245 40 L 245 110 L 230 125 L 30 125 Z"
                 fill={p.uniDark}
                 stroke={strokeColor}
-                strokeWidth={strokeWidth}
+                strokeWidth={sw}
               />
               <path
-                d="M 11 18.5 L 39 18.5 Q 42 18.5 42 21 L 42 28 Q 42 30.5 39 30.5 L 11 30.5 Q 9 30.5 9 28 L 9 21 Q 9 18.5 11 18.5 Z"
+                d="M 36 31 L 226 31 L 237 42 L 237 108 L 226 119 L 36 119 Z"
                 fill={p.uni}
               />
-              <rect x="12" y="21" width="18" height="6.5" rx="1" fill={p.uniLight} opacity="0.22" />
+
+              {/* Engine grille (rear deck) */}
+              <rect x="40" y="45" width="40" height="60" fill="#1c1917" />
+              {[55, 65, 75, 85].map(y => (
+                <line key={y} x1="40" y1={y} x2="80" y2={y} stroke={p.uniLight} strokeWidth="2.5" opacity="0.5" />
+              ))}
+
+              {/* Fuel drum racks */}
+              <rect x="25" y="10" width="55" height="14" rx="5" fill="#57534e" stroke="#0c0a09" strokeWidth="1.5" />
+              <rect x="85" y="10" width="55" height="14" rx="5" fill="#57534e" stroke="#0c0a09" strokeWidth="1.5" />
+              <rect x="25" y="126" width="55" height="14" rx="5" fill="#57534e" stroke="#0c0a09" strokeWidth="1.5" />
+              <rect x="85" y="126" width="55" height="14" rx="5" fill="#57534e" stroke="#0c0a09" strokeWidth="1.5" />
+
+              {/* Turret ring (fixed to hull; the turret itself rotates independently) */}
+              <circle cx="130" cy="75" r="42" fill={p.uniDark} stroke={strokeColor} strokeWidth={sw * 0.6} />
+              <circle cx="222" cy="35" r="4" fill="#fde68a" opacity="0.9" />
             </g>
-            <g transform={`rotate(${turretAngle} ${pivot} ${pivot})`}>
-              <circle cx="26" cy="24.5" r="7" fill={p.uniDark} stroke={strokeColor} strokeWidth={strokeWidth * 0.85} />
-              <circle cx="26" cy="24.5" r="5.5" fill={isPlayer ? '#1d4ed8' : '#b91c1c'} />
-              <circle cx="26" cy="24.5" r="2.2" fill={p.gearMid} opacity="0.65" />
-              <rect x="26" y="22.8" width="19" height="3.4" rx="0.6" fill={p.gear} />
-              <rect x="43" y="22.2" width="4" height="4.2" rx="0.7" fill={p.gearMid} stroke={p.gear} strokeWidth="0.5" />
-              <circle cx="47.5" cy="24.3" r="1.3" fill="#0f172a" />
+
+            <g transform={`rotate(${turretAngle} ${pivotX} ${pivotY})`}>
+              <path
+                d="M 80 45 L 160 50 L 180 75 L 160 100 L 80 105 L 60 75 Z"
+                fill={p.uniDark}
+                stroke={strokeColor}
+                strokeWidth={sw * 0.85}
+              />
+              <path
+                d="M 85 50 L 155 55 L 170 75 L 155 95 L 85 100 L 70 75 Z"
+                fill={p.uni}
+              />
+              {/* Commander cupola + loader hatch */}
+              <circle cx="100" cy="58" r="14" fill={p.gearMid} stroke={p.gear} strokeWidth="2" />
+              <circle cx="100" cy="58" r="6" fill={p.gear} opacity="0.6" />
+              <line x1="86" y1="58" x2="114" y2="58" stroke={p.gear} strokeWidth="2" />
+              <circle cx="105" cy="92" r="11" fill={p.gearMid} stroke={p.gear} strokeWidth="2" />
+              {/* Mantlet + long barrel + muzzle brake */}
+              <rect x="175" y="66" width="15" height="18" rx="4" fill={p.gear} stroke={p.gearMid} strokeWidth="1.5" />
+              <rect x="185" y="71" width="100" height="8" fill={p.gear} />
+              <rect x="278" y="68" width="14" height="14" rx="2" fill={p.gearMid} stroke={p.gear} strokeWidth="2" />
             </g>
           </g>
         );
@@ -383,12 +478,12 @@ export const UnitShape: React.FC<Props> = ({ unit, isSelected, onClick }) => {
     >
       <div className={`absolute -top-4 left-1/2 transform -translate-x-1/2 h-1 bg-black/50 rounded-full overflow-hidden border border-white/15 ${isTank ? 'w-12' : 'w-8'}`}>
         <div
-          className={`h-full transition-all duration-100 ${isPlayer ? 'bg-blue-400' : 'bg-red-400'}`}
+          className={`h-full transition-all duration-100 ${isPlayerAlly ? 'bg-green-400' : isEnemyAlly ? 'bg-purple-400' : isPlayer ? 'bg-blue-400' : 'bg-red-400'}`}
           style={{ width: `${Math.max(0, (unit.hp / unit.maxHp) * 100)}%` }}
         />
       </div>
 
-      <svg width={svgSize} height={svgSize} viewBox={viewBox} className="overflow-visible drop-shadow-[0_2px_4px_rgba(0,0,0,0.35)]">
+      <svg width={svgWidth} height={svgHeight} viewBox={viewBox} className="overflow-visible drop-shadow-[0_2px_4px_rgba(0,0,0,0.35)]">
         {renderShape()}
       </svg>
 
@@ -396,9 +491,9 @@ export const UnitShape: React.FC<Props> = ({ unit, isSelected, onClick }) => {
         <div
           className="absolute w-6 h-6 z-30 pointer-events-none"
           style={{
-            left: `${svgSize / 2}px`,
-            top: `${svgSize / 2}px`,
-            transform: `translate(-50%, -50%) rotate(${faceAngle}deg) translateX(${muzzleOffset}px)`,
+            left: `${svgWidth / 2}px`,
+            top: `${svgHeight / 2}px`,
+            transform: `translate(-50%, -50%) rotate(${isTank ? turretAngle : faceAngle}deg) translateX(${muzzleOffset}px)`,
           }}
         >
           <div className="w-3 h-3 bg-yellow-300 rounded-full animate-ping opacity-80 drop-shadow-[0_0_8px_rgba(250,204,21,0.85)]" />

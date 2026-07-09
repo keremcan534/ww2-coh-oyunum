@@ -64,7 +64,7 @@ export function MapPreview({ seed }: MapPreviewProps) {
     const width = canvas.width;
     const height = canvas.height;
 
-    ctx.fillStyle = '#3a6a48';
+    ctx.fillStyle = '#cfd9de';
     ctx.fillRect(0, 0, width, height);
 
     const scaleX = width / ARENA_PREVIEW_W;
@@ -96,7 +96,7 @@ export function MapPreview({ seed }: MapPreviewProps) {
   return (
     <div className="flex flex-col items-center justify-center p-2.5 bg-slate-950/70 rounded-xl border border-white/5 space-y-1">
       <span className="text-[7.5px] font-mono text-zinc-400 font-bold uppercase tracking-widest">TACTICAL MAP PREVIEW</span>
-      <div className="relative w-full aspect-[2000/1333] max-w-[200px] rounded-lg overflow-hidden border border-emerald-950/65 shadow-inner">
+      <div className="relative w-full aspect-[2000/1333] max-w-[200px] rounded-lg overflow-hidden border border-sky-950/50 shadow-inner">
         <canvas 
           ref={canvasRef} 
           width={300} 
@@ -436,7 +436,7 @@ export function MainMenu({
                     {/* Quick weather & grid overlays */}
                     <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-white/5 text-[9px] font-mono text-zinc-300">
                       <label className="flex items-center justify-between p-2 bg-slate-950/40 border border-white/5 rounded-lg cursor-pointer hover:bg-white/[0.02]">
-                        <span>Mist Weather</span>
+                        <span>Snowfall</span>
                         <input 
                           type="checkbox" 
                           checked={weatherEffect} 

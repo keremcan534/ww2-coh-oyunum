@@ -14,7 +14,7 @@ body,
   min-height: 100%;
   min-height: 100dvh;
   overflow: hidden;
-  background: #1a2f22;
+  background: #141d26;
   color: #e5e7eb;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
@@ -30,4 +30,17 @@ body,
 
 .scrollbar-none::-webkit-scrollbar {
   display: none;
+}
+
+@keyframes snowfall {
+  0% { transform: translateY(-16px) translateX(0); opacity: 0; }
+  8% { opacity: var(--flake-opacity, 0.85); }
+  92% { opacity: var(--flake-opacity, 0.85); }
+  100% { transform: translateY(var(--fall-dist, 60px)) translateX(var(--drift, 10px)); opacity: 0; }
+}
+
+.snowflake {
+  animation-name: snowfall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
 }
